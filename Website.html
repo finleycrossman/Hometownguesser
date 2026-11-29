@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hometown Guesser</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --bg:#f3f6f4; --ink:#10261c; --muted:#4b6357; --card:#ffffff; --green:#1f6b45; --green-d:#154d32; --blue:#1b7fc4; --red:#e63946; --line:#d5e0d9; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: Calibri, "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--ink); }
+  [hidden] { display: none !important; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; padding: 12px 20px; font-weight: 700; background: var(--green); color: #fff; }
+  button:hover:not(:disabled) { background: var(--green-d); }
+  button:disabled { background: #a9b8af; cursor: not-allowed; }
+  button.ghost { background: transparent; color: var(--green); border: 2px solid var(--green); }
+  button.ghost:hover:not(:disabled) { background: #e3efe8; }
+
+  .screen { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .card { background: var(--card); border-radius: 18px; padding: 36px; max-width: 560px; width: 100%; box-shadow: 0 8px 30px rgba(16,38,28,.12); }
+  h1 { font-family: Cambria, Georgia, serif; font-size: 2.2rem; margin: 0 0 8px; }
+  p { line-height: 1.5; color: var(--muted); }
+  .row { display: flex; gap: 10px; margin-top: 18px; }
+  input[type=text] { flex: 1; font: inherit; padding: 12px 14px; border: 2px solid var(--line); border-radius: 10px; min-width: 0; }
+  input[type=text]:focus { outline: none; border-color: var(--green); }
+  .msg { min-height: 1.4em; margin-top: 12px; color: var(--red); font-weight: 600; }
+  .msg.info { color: var(--muted); }
+
+  #game { height: 100%; display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--ink); color: #fff; flex-wrap: wrap; }
+  .bar b { font-family: Cambria, Georgia, serif; font-size: 1.1rem; }
+  .bar .stats { display: flex; gap: 18px; font-weight: 700; }
+  .panes { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; min-height: 0; }
+  .pane { position: relative; border-radius: 12px; overflow: hidden; background: #cfd9d3; min-height: 0; }
+  .pane .map { position: absolute; inset: 0; }
+  .label { position: absolute; top: 10px; left: 10px; z-index: 500; background: rgba(16,38,28,.88); color: #fff; padding: 6px 12px; border-radius: 8px; font-weight: 700; font-size: .95rem; }
+  .tools { position: absolute; bottom: 12px; left: 12px; z-index: 500; display: flex; gap: 8px; }
+  .tools button { padding: 8px 14px; font-size: .9rem; background: rgba(255,255,255,.95); color: var(--ink); }
+  .actions { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 500; display: flex; gap: 10px; }
+  .actions button { box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .result { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 500; background: #fff; border-radius: 12px; padding: 10px 18px; box-shadow: 0 4px 14px rgba(0,0,0,.25); font-weight: 700; text-align: center; max-width: 92%; }
+  .result .pts { color: var(--green); font-size: 1.25rem; }
+
+  .list { margin: 18px 0; padding: 0; list-style: none; }
+  .list li { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .big { font-family: Cambria, Georgia, serif; font-size: 3rem; color: var(--green); margin: 6px 0; }
+  @media (max-width: 800px) { .panes { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+</style>
+</head>
+<body>
+
+<div id="start" class="screen">
+  <div class="card">
+    <h1>Hometown Guesser</h1>
+    <p>Type in a town and I’ll drop a random spot somewhere inside it. Study the satellite view, then click where you think it is on the map. The closer you are, the more points you get.</p>
+    <div class="row">
+      <input id="town" type="text" placeholder="Town and state, like Austin, Texas" autocomplete="off">
+      <button id="go">Start</button>
+    </div>
+    <div id="msg" class="msg"></div>
+    <p style="font-size:.9rem">Tip: adding the state or country helps it find the right place. Five rounds, 5,000 points each.</p>
+  </div>
+</div>
+
+<div id="game" hidden>
+  <div class="bar">
+    <b id="areaName">Hometown Guesser</b>
+    <div class="stats"><span id="roundInfo"></span><span id="totalInfo"></span></div>
+  </div>
+  <div class="panes">
+    <div class="pane">
+      <div id="viewMap" class="map"></div>
+      <div class="label">Where is this? Drag and zoom to look around</div>
+      <div class="tools">
+        <button id="recenter">Back to the spot</button>
+        <button id="reroll">New spot</button>
+      </div>
+    </div>
+    <div class="pane">
+      <div id="guessMap" class="map"></div>
+      <div class="label">Click the map to place your guess</div>
+      <div id="result" class="result" hidden></div>
+      <div class="actions">
+        <button id="guessBtn" disabled>Guess</button>
+        <button id="nextBtn" hidden>Next round</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="end" class="screen" hidden>
+  <div class="card" style="text-align:center">
+    <h1>Final score</h1>
+    <div class="big" id="finalScore"></div>
+    <p id="finalNote"></p>
+    <ul class="list" id="finalList" style="text-align:left"></ul>
+    <div class="row" style="justify-content:center">
+      <button id="again">Play again here</button>
+      <button id="other" class="ghost">Try another town</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const ROUNDS = 5;
+const $ = (id) => document.getElementById(id);
+let area = null, round = 0, results = [], target = null, guess = null, answered = false;
+let viewMap, guessMap, guessMarker, answerMarker, line;
+
+function show(id) { ["start", "game", "end"].forEach((s) => { $(s).hidden = s !== id; }); }
+function say(text, info) { $("msg").textContent = text; $("msg").className = "msg" + (info ? " info" : ""); }
+
+/* ---------- Find the town ---------- */
+async function findTown(q) {
+  const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&polygon_geojson=1&q=" + encodeURIComponent(q);
+  const r = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error("search failed");
+  const list = await r.json();
+  if (!list.length) return null;
+  const pick = list.find((x) => x.geojson && (x.geojson.type === "Polygon" || x.geojson.type === "MultiPolygon")) || list[0];
+  let polys = [];
+  if (pick.geojson && pick.geojson.type === "Polygon") polys = [pick.geojson.coordinates];
+  else if (pick.geojson && pick.geojson.type === "MultiPolygon") polys = pick.geojson.coordinates;
+  const [s, n, w, e] = pick.boundingbox.map(Number);
+  let bounds = [[s, w], [n, e]];
+  if (!polys.length) {
+    const lat = Number(pick.lat), lon = Number(pick.lon), d = 0.015, dl = d / Math.cos(lat * Math.PI / 180);
+    bounds = [[lat - d, lon - dl], [lat + d, lon + dl]];
+  }
+  return { name: pick.display_name, polys, bounds };
+}
+
+/* ---------- Random spot inside the town ---------- */
+function inRing(x, y, ring) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function inPoly(x, y, poly) {
+  if (!inRing(x, y, poly[0])) return false;
+  for (let k = 1; k < poly.length; k++) if (inRing(x, y, poly[k])) return false;
+  return true;
+}
+function randomPoint() {
+  const [[s, w], [n, e]] = area.bounds;
+  for (let i = 0; i < 3000; i++) {
+    const lat = s + Math.random() * (n - s), lon = w + Math.random() * (e - w);
+    if (!area.polys.length || area.polys.some((p) => inPoly(lon, lat, p))) return [lat, lon];
+  }
+  return [(s + n) / 2, (w + e) / 2];
+}
+
+/* ---------- Distance and score ---------- */
+function dist(a, b) {
+  const R = 6371000, t = Math.PI / 180, dLat = (b[0] - a[0]) * t, dLon = (b[1] - a[1]) * t;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const fmt = (m) => (m < 1000 ? Math.round(m) + " m" : (m / 1609.34).toFixed(2) + " mi (" + (m / 1000).toFixed(2) + " km)");
+function score(m) {
+  const diag = Math.min(60000, Math.max(3000, dist(area.bounds[0], area.bounds[1])));
+  return Math.round(5000 * Math.exp((-10 * m) / diag));
+}
+const total = () => results.reduce((a, r) => a + r.pts, 0);
+
+/* ---------- Maps ---------- */
+function setupMaps() {
+  if (!viewMap) {
+    viewMap = L.map("viewMap", { minZoom: 16, maxZoom: 19 });
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 18, maxZoom: 19, attribution: "Imagery © Esri" }).addTo(viewMap);
+    guessMap = L.map("guessMap");
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Map © Esri, HERE, Garmin, OpenStreetMap contributors" }).addTo(guessMap);
+    guessMap.on("click", (e) => {
+      if (answered) return;
+      guess = [e.latlng.lat, e.latlng.lng];
+      if (guessMarker) guessMarker.setLatLng(e.latlng);
+      else guessMarker = L.circleMarker(e.latlng, { radius: 9, color: "#fff", weight: 3, fillColor: "#1b7fc4", fillOpacity: 1 }).addTo(guessMap);
+      $("guessBtn").disabled = false;
+    });
+  }
+}
+function refreshMaps() {
+  viewMap.invalidateSize();
+  guessMap.invalidateSize();
+  viewMap.setView(target, 18);
+  guessMap.fitBounds(area.bounds);
+}
+
+/* ---------- Game flow ---------- */
+function nextRound() {
+  round++;
+  answered = false;
+  guess = null;
+  $("guessBtn").disabled = true; $("guessBtn").hidden = false; $("nextBtn").hidden = true; $("result").hidden = true;
+  [guessMarker, answerMarker, line].forEach((l) => { if (l) guessMap.removeLayer(l); });
+  guessMarker = answerMarker = line = null;
+  target = randomPoint();
+  $("roundInfo").textContent = "Round " + round + " of " + ROUNDS;
+  $("totalInfo").textContent = "Score: " + total().toLocaleString();
+  refreshMaps();
+  setTimeout(refreshMaps, 150);
+}
+
+async function start() {
+  const q = $("town").value.trim();
+  if (!q) { say("Type a town first."); return; }
+  say("Looking up " + q + "…", true);
+  $("go").disabled = true;
+  try {
+    const found = await findTown(q);
+    if (!found) { say("I couldn’t find that place. Try adding the state or country."); return; }
+    area = found;
+    $("areaName").textContent = found.name.split(",").slice(0, 2).join(",");
+    results = []; round = 0;
+    show("game");
+    setupMaps();
+    nextRound();
+    say("");
+  } catch (err) {
+    say("The search didn’t work. Check your internet connection and try again.");
+  } finally {
+    $("go").disabled = false;
+  }
+}
+
+function finish() {
+  const t = total();
+  $("finalScore").textContent = t.toLocaleString() + " / " + (ROUNDS * 5000).toLocaleString();
+  $("finalNote").textContent = t > 20000 ? "You really know this place." : t > 12000 ? "Nice work. You know your way around." : t > 5000 ? "Not bad. A few more rounds and you’ll be a local." : "Tricky one. Try it again and look for landmarks.";
+  $("finalList").innerHTML = "";
+  results.forEach((r, i) => {
+    const li = document.createElement("li");
+    const a = document.createElement("span"), b = document.createElement("b");
+    a.textContent = "Round " + (i + 1) + ": " + fmt(r.d) + " away";
+    b.textContent = r.pts.toLocaleString() + " pts";
+    li.append(a, b);
+    $("finalList").appendChild(li);
+  });
+  show("end");
+}
+
+$("go").onclick = start;
+$("town").addEventListener("keydown", (e) => { if (e.key === "Enter") start(); });
+$("recenter").onclick = () => viewMap.setView(target, 18);
+$("reroll").onclick = () => { if (!answered) { target = randomPoint(); viewMap.setView(target, 18); } };
+$("guessBtn").onclick = () => {
+  if (!guess || answered) return;
+  answered = true;
+  const d = dist(guess, target), pts = score(d);
+  results.push({ d, pts });
+  answerMarker = L.circleMarker(target, { radius: 9, color: "#fff", weight: 3, fillColor: "#2e9e5b", fillOpacity: 1 }).addTo(guessMap);
+  line = L.polyline([guess, target], { color: "#e63946", weight: 3, dashArray: "6 6" }).addTo(guessMap);
+  guessMap.fitBounds(L.latLngBounds([guess, target]).pad(0.4), { maxZoom: 17 });
+  const res = $("result");
+  res.innerHTML = "";
+  const l1 = document.createElement("div"), l2 = document.createElement("div");
+  l1.textContent = "You were " + fmt(d) + " away";
+  l2.className = "pts"; l2.textContent = "+" + pts.toLocaleString() + " points";
+  res.append(l1, l2);
+  res.hidden = false;
+  $("guessBtn").hidden = true;
+  $("nextBtn").hidden = false;
+  $("nextBtn").textContent = round >= ROUNDS ? "See results" : "Next round";
+  $("totalInfo").textContent = "Score: " + total().toLocaleString();
+};
+$("nextBtn").onclick = () => { if (round >= ROUNDS) finish(); else nextRound(); };
+$("again").onclick = () => { results = []; round = 0; show("game"); nextRound(); };
+$("other").onclick = () => { show("start"); $("town").focus(); };
+</script>
+</body>
+</html>
